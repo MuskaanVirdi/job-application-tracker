@@ -1,6 +1,6 @@
 # PRD: Job Application Tracker
 
-**Author:** Muskaan Virdi · **Status:** Draft v2 · **Date:** December 2026
+**Author:** Muskaan Virdi · **Status:** Draft v3 · **Date:** December 2026
 
 ---
 
@@ -28,7 +28,7 @@ I ran into this in my own search. I apply to roles every day across several job 
 - Know instantly whether I've applied to the same role at a company before, and what happened, so I can decide whether to apply again.
 - Get reminded to follow up when a recruiter or company hasn't replied after a set number of days.
 - See the response status of every application and conversation at a glance.
-- Show response rate by job source.
+- Show reply rate by job source.
 
 **Non-goals for the MVP**
 
@@ -62,13 +62,15 @@ I ran into this in my own search. I apply to roles every day across several job 
 | 3 | As a job seeker, I want to move an application between stages. | Stages: Résumé shared → Applied → Screening → Interview → Offer / Rejected / Withdrawn / Closed. Every change is saved with a timestamp. |
 | 4 | As a job seeker, I want to set a follow-up reminder. | I pick a date and time. I get an email at that time. I can mark it done or snooze it. |
 | 5 | As a job seeker, I want to save a recruiter or contact on an application. | Name, role, email, phone, and LinkedIn URL are optional fields. |
-| 6 | As a job seeker, I want to see my pipeline at a glance. | The dashboard shows counts per stage and response rate by source. |
+| 6 | As a job seeker, I want to see my pipeline at a glance. | The dashboard shows counts per stage and reply rate by source. |
 | 7 | As a job seeker, I want to filter my applications. | Filter by stage, source, and date range. |
 | 8 | As a job seeker, when I add a role I've applied to before at the same company, I want to see my past application and its outcome so I can decide whether to apply again. | On save, the app checks for past applications with the same company and a matching role title, even if the job link is different. It shows each match with its date and stage. If a past application is still open (Résumé shared, Applied, Screening, or Interview), it warns: "You applied on [date] and this is still in progress." If it ended in Rejected, Withdrawn, or Closed, it shows the outcome and date and lets me save it as a new attempt linked to the old one. It never blocks saving. |
 | 9 | As a job seeker, I want to log a recruiter who contacted me on WhatsApp, LinkedIn, or email, so the opportunity isn't lost. | An "Add" form has two options: "I applied" and "Recruiter reached out." For outreach: contact name, channel, and phone or profile URL are required; company is required; role is optional. The record starts in the Résumé shared stage, with the date I shared my résumé. |
 | 10 | As a job seeker, I want to be reminded to follow up when a recruiter hasn't replied. | A follow-up reminder is on by default, due 5 days after my last message (editable). If I log a reply before then, the reminder is cancelled. Due items appear on the Follow-ups page and in a daily email. After 2 follow-ups with no reply, the app suggests closing the conversation. |
 | 11 | As a job seeker, I want to send a follow-up quickly. | Each due follow-up shows an editable message template. For WhatsApp, a button opens WhatsApp with the message pre-filled. For LinkedIn and email, a button copies the message. Sending it logs a "Followed up" interaction. |
 | 12 | As a job seeker, I want a simple log of my conversation with each contact. | I can log interactions (I sent / they replied) with a channel, date, and short note. The detail page shows them as a timeline. Logging a reply moves the record out of Follow-ups. |
+| 13 | As a job seeker, I want to see my follow-ups grouped by status so I know what needs action now. | The Follow-ups page has three tabs. **Due:** follow-ups due today or overdue. **Waiting:** I've messaged or followed up and the next follow-up isn't due yet. **Done:** resolved because they replied, I marked it done, or I closed it. Each item appears in exactly one tab. The Done tab shows how each item was resolved and when, for example "Replied 16 Nov 2026" or "Closed: no response". |
+| 14 | As a job seeker, I want to filter follow-ups by channel so I can handle all WhatsApp or all LinkedIn messages in one go. | Quick-filter pills above the list: All, WhatsApp, LinkedIn, Email, Applications. Filters work in every tab, and the tab counts update to match. |
 
 ## 7. Data model (PostgreSQL)
 
@@ -86,7 +88,7 @@ I ran into this in my own search. I apply to roles every day across several job 
 
 **Repeat-application check:** Matches on `company_id` plus `normalized_role_title` (lowercased, with extra spaces and punctuation removed), not on `job_url`, because reposted roles usually get new links. `previous_application_id` links a reapplication to the earlier attempt, so the full history for a role is visible.
 
-**Follow-up logic:** When a "sent" interaction is logged, an `auto_follow_up` reminder is scheduled for `follow_up_after_days` later. When a "received" interaction is logged, any pending auto reminder is cancelled.
+**Follow-up logic:** When a "sent" interaction is logged, an `auto_follow_up` reminder is scheduled for `follow_up_after_days` later, and the item shows in Waiting. When the reminder's date arrives, the item moves to Due. When a "received" interaction is logged, or the item is marked done or closed, any pending reminder is cancelled and the item moves to Done. A follow-up's tab is derived from its reminder and interaction data, not stored separately.
 
 ## 8. API (REST, versioned)
 
@@ -99,19 +101,19 @@ I ran into this in my own search. I apply to roles every day across several job 
 | POST / GET | `/api/v1/applications/:id/interactions` | Log or list interactions |
 | POST | `/api/v1/applications/:id/reminders` | Add a manual reminder |
 | PATCH | `/api/v1/reminders/:id` | Mark a reminder done, snooze it, or cancel it |
-| GET | `/api/v1/follow_ups?due=today` | List due and upcoming follow-ups |
-| GET | `/api/v1/dashboard/summary` | Counts per stage and response rate by source |
+| GET | `/api/v1/follow_ups?status=due\|waiting\|done&channel=whatsapp\|linkedin\|email\|application` | List follow-ups by tab and channel |
+| GET | `/api/v1/dashboard/summary` | Counts per stage and reply rate by source |
 
 All endpoints are documented in an OpenAPI (Swagger) spec.
 
 ## 9. Technical approach
 
 - **Stack:** Ruby on Rails with PostgreSQL, Devise for authentication, and server-rendered views (Hotwire if time allows).
-- **Repeat-application check:** A `before_save` step normalizes the role title. The form calls the check endpoint before saving and shows any past matches with their outcomes.
+- **Repeat-application check:** A `before_validation` step normalizes the role title. The form calls the check endpoint before saving and shows any past matches with their outcomes.
 - **Follow-ups:** Logging a "sent" interaction schedules an auto follow-up reminder; logging a "received" interaction cancels it. A daily Sidekiq job emails a digest of due follow-ups.
 - **WhatsApp follow-up:** Uses a free `https://wa.me/<phone>?text=<message>` link that opens WhatsApp with the message pre-filled. The user sends it themselves, so no paid WhatsApp API is needed.
 - **Reminders:** Scheduled as Sidekiq jobs with Redis as the queue, sent through ActionMailer.
-- **Status history:** Every stage change is recorded as an event rather than overwriting the status. This is what makes response-rate analytics possible.
+- **Status history:** Every stage change is recorded as an event rather than overwriting the status. This is what makes reply-rate analytics possible.
 - **Testing:** RSpec model and request specs for the core flows, run on every push with GitHub Actions.
 - **Deployment:** Render or a similar free host.
 
@@ -127,7 +129,7 @@ All endpoints are documented in an OpenAPI (Swagger) spec.
 | Priority | Scope |
 |---|---|
 | Must have | Stories 1–4, 6, 8, 9, and 10 |
-| Nice to have | Stories 5, 7, 11, and 12 |
+| Nice to have | Stories 5, 7, 11, 12, 13, and 14 |
 | Deferred | CSV import, résumé-version tracking, fuzzy role-title matching, WhatsApp Business API, reading messages automatically |
 
 **Why the repeat-application check made the MVP:** It solves the problem that started this project: not knowing whether I'd already applied to a role, or how it went.
@@ -140,15 +142,19 @@ All endpoints are documented in an OpenAPI (Swagger) spec.
 
 | Week | Deliverables |
 |---|---|
-| 1 | Finalize PRD; Figma wireframes for 6 screens (list, add application with repeat warning, add outreach, detail, follow-ups, dashboard); schema and auth; application CRUD |
+| 1 | PRD finalized; 10 wireframe screens completed (see `wireframes/`); Rails app with PostgreSQL and Devise; companies and applications with CRUD; CI |
 | 2 | Repeat-application check; stage changes with event history; outreach records and interactions |
-| 3 | Auto follow-up reminders with Sidekiq; Follow-ups page with WhatsApp links and copy-message; dashboard; OpenAPI spec |
-| 4 | RSpec tests and CI; deploy; README with screenshots; LinkedIn launch post |
+| 3 | Auto follow-up reminders with Sidekiq; Follow-ups page with Due / Waiting / Done tabs, channel filters, WhatsApp links, and copy-message; dashboard; OpenAPI spec |
+| 4 | RSpec coverage; deploy; README with screenshots; LinkedIn launch post |
 
-## 13. Open questions
+## 13. Design
+
+Ten wireframe screens are in [`wireframes/`](wireframes/): applications list, repeat-application warnings (in progress and previously rejected), add outreach, application detail, Follow-ups (Due, Due empty state, Waiting, Done), and the dashboard. A first pass was generated in Google Stitch and refined in Figma. All screens use sample data.
+
+## 14. Open questions
 
 - What should the default follow-up delay be? The MVP uses 5 days, editable per conversation.
 - How many follow-ups before suggesting the user close a conversation? The MVP suggests closing after 2.
 - Should the app suggest a waiting period before reapplying after a rejection, for example 3–6 months? Many companies have one, but it varies, so the MVP only shows the rejection date.
 - How loosely should role titles match? "Product Manager" and "Product Manager II" may or may not be the same role. The MVP uses exact matches after normalization. Fuzzy matching is deferred.
-- Should response rate count Screening as a response, or only Interview and beyond?
+- Should reply rate count Screening as a reply, or only Interview and beyond?
