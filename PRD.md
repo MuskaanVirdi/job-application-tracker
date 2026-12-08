@@ -1,6 +1,6 @@
 # PRD: Job Application Tracker
 
-**Author:** Muskaan Virdi · **Status:** Draft v3 · **Date:** December 2026
+**Author:** Muskaan Virdi · **Status:** v3, wireframes complete · **Date:** December 2026
 
 ---
 
